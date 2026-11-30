@@ -10,4 +10,5 @@ public interface PayrollRecordRepository extends MongoRepository<PayrollRecord,S
     Optional<PayrollRecord> findByIdAndEmployeeIdAndStatusIn(String id,String employeeId,Collection<PayrollStatus> statuses);
     Page<PayrollRecord> findByEmployeeIdAndStatusIn(String employeeId,Collection<PayrollStatus> statuses,Pageable pageable);
     Page<PayrollRecord> findByEmployeeIdAndPayrollYearAndStatusIn(String employeeId,int year,Collection<PayrollStatus> statuses,Pageable pageable);
+    List<PayrollRecord> findByPayrollMonthAndPayrollYear(int month, int year);
 }

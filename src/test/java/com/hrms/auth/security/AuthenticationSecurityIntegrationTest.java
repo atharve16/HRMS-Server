@@ -12,6 +12,7 @@ import com.hrms.holiday.service.HolidayService;
 import com.hrms.notification.service.NotificationService;
 import com.hrms.payroll.service.PayrollService;
 import com.hrms.payroll.service.SalaryStructureService;
+import com.hrms.reports.MonthlyCsvReportService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Optional;
+import java.time.YearMonth;
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -53,6 +55,7 @@ class AuthenticationSecurityIntegrationTest {
     @MockBean private NotificationService notificationService;
     @MockBean private PayrollService payrollService;
     @MockBean private SalaryStructureService salaryStructureService;
+    @MockBean private MonthlyCsvReportService monthlyCsvReportService;
     private User admin;
     private User employee;
 
@@ -95,6 +98,22 @@ class AuthenticationSecurityIntegrationTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/attendance/security-probe").header("Authorization", bearer(employee)))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void monthlyCsvRequiresAdminAndReturnsDownloadHeaders() throws Exception {
+        when(monthlyCsvReportService.generate(MonthlyCsvReportService.Type.attendance, YearMonth.of(2026, 11)))
+                .thenReturn("\uFEFF\"Employee ID\"\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        mockMvc.perform(get("/api/v1/admin/reports/attendance?month=11&year=2026"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/admin/reports/attendance?month=11&year=2026")
+                        .header("Authorization", bearer(employee)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/admin/reports/attendance?month=11&year=2026")
+                        .header("Authorization", bearer(admin)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Content-Disposition", org.hamcrest.Matchers.containsString("attendance_November_2026.csv")));
     }
 
     @Test

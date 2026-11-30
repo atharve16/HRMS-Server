@@ -15,4 +15,7 @@ public interface LeaveRequestRepository extends MongoRepository<LeaveRequest, St
 
     @Query("{'status':'APPROVED','startDate':{'$lte':?1},'endDate':{'$gte':?0}}")
     List<LeaveRequest> findApprovedOverlappingPeriod(LocalDate fromDate, LocalDate toDate);
+
+    @Query("{'startDate':{'$lte':?1},'endDate':{'$gte':?0}}")
+    List<LeaveRequest> findOverlappingPeriod(LocalDate fromDate, LocalDate toDate);
 }
