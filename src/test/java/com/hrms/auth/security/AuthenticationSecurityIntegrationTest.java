@@ -13,6 +13,7 @@ import com.hrms.notification.service.NotificationService;
 import com.hrms.payroll.service.PayrollService;
 import com.hrms.payroll.service.SalaryStructureService;
 import com.hrms.reports.MonthlyCsvReportService;
+import com.hrms.reports.AttendanceExcelService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,6 +58,7 @@ class AuthenticationSecurityIntegrationTest {
     @MockBean private PayrollService payrollService;
     @MockBean private SalaryStructureService salaryStructureService;
     @MockBean private MonthlyCsvReportService monthlyCsvReportService;
+    @MockBean private AttendanceExcelService attendanceExcelService;
     private User admin;
     private User employee;
 
@@ -122,6 +124,31 @@ class AuthenticationSecurityIntegrationTest {
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
                             .string("\uFEFF\"Employee ID\",\"Employee Name\"\r\n"));
         }
+    }
+
+    @Test
+    void attendanceExcelRequiresAdminAndReturnsWorkbookHeaders() throws Exception {
+        String path = "/api/v1/admin/reports/attendance/excel?month=11&year=2026";
+        when(attendanceExcelService.generate(YearMonth.of(2026, 11)))
+                .thenReturn(new byte[] {'P', 'K', 3, 4});
+
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path).header("Authorization", bearer(employee)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(admin)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Content-Disposition", org.hamcrest.Matchers.containsString(
+                                "HRMS_Attendance_November_2026.xlsx")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .bytes(new byte[] {'P', 'K', 3, 4}));
+
+        mockMvc.perform(get("/api/v1/admin/reports/attendance/excel?month=13&year=2026")
+                        .header("Authorization", bearer(admin)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data.code").value("VALIDATION_ERROR"));
     }
 
     @Test
