@@ -45,8 +45,7 @@ class MonthlyCsvReportServiceTest {
     @Test void filtersUsingExactMonthBoundariesAndProducesHeaderForEmptyData() {
         String result = csv(MonthlyCsvReportService.Type.attendance);
         verify(attendance).findByWorkDateBetween(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30));
-        verify(leaves).findOverlappingPeriod(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30));
-        verify(payroll).findByPayrollMonthAndPayrollYear(11, 2026);
+        verifyNoInteractions(leaves, payroll, attendanceReports);
         assertTrue(result.startsWith("\uFEFF\"Employee ID\""));
         assertEquals(1, result.lines().count());
     }
@@ -54,10 +53,55 @@ class MonthlyCsvReportServiceTest {
     @Test void januaryAndDecemberDoNotCrossYearBoundaries() {
         service.generate(MonthlyCsvReportService.Type.attendance, YearMonth.of(2027, 1));
         verify(attendance).findByWorkDateBetween(LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 31));
-        verify(payroll).findByPayrollMonthAndPayrollYear(1, 2027);
         service.generate(MonthlyCsvReportService.Type.attendance, YearMonth.of(2026, 12));
         verify(attendance).findByWorkDateBetween(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
-        verify(payroll).findByPayrollMonthAndPayrollYear(12, 2026);
+        verifyNoInteractions(leaves, payroll, attendanceReports);
+    }
+
+    @Test void attendanceDownloadDoesNotDependOnLeavePayrollOrSummaryQueries() {
+        when(leaves.findOverlappingPeriod(any(), any())).thenThrow(new IllegalStateException("unrelated leave query failed"));
+        when(payroll.findByPayrollMonthAndPayrollYear(anyInt(), anyInt())).thenThrow(new IllegalStateException("unrelated payroll query failed"));
+        when(attendanceReports.monthly(anyString(), isNull(), isNull())).thenThrow(new IllegalStateException("unrelated summary failed"));
+        assertTrue(csv(MonthlyCsvReportService.Type.attendance).startsWith("\uFEFF\"Employee ID\""));
+        verifyNoInteractions(leaves, payroll, attendanceReports);
+    }
+
+    @Test void optionalAttendanceFieldsCanBeMissing() {
+        AttendanceRecord record = new AttendanceRecord();
+        record.setEmployeeId("e1");
+        record.setWorkDate(LocalDate.of(2026, 11, 1));
+        record.setSessions(new ArrayList<>(Arrays.asList(null, new AttendanceSession())));
+        when(attendance.findByWorkDateBetween(any(), any())).thenReturn(List.of(record));
+        String result = csv(MonthlyCsvReportService.Type.attendance);
+        assertTrue(result.contains("\"2026-11-01\",\"\",\"\",\"\""));
+    }
+
+    @Test void individualLeaveAndPayrollDownloadsUseTheirOwnMonthQueries() {
+        csv(MonthlyCsvReportService.Type.leave);
+        verify(leaves).findOverlappingPeriod(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30));
+        verifyNoInteractions(attendance, payroll, attendanceReports);
+        csv(MonthlyCsvReportService.Type.payroll);
+        verify(payroll).findByPayrollMonthAndPayrollYear(11, 2026);
+        verifyNoInteractions(attendance, attendanceReports);
+    }
+
+    @Test void allReportTypesReturnCsvHeadersWhenCollectionsAreEmpty() {
+        for (MonthlyCsvReportService.Type type : MonthlyCsvReportService.Type.values()) {
+            String result = csv(type);
+            assertTrue(result.startsWith("\uFEFF\"Employee ID\",\"Employee Name\""), type.name());
+            assertEquals(1, result.lines().count(), type.name());
+        }
+    }
+
+    @Test void combinedReportUsesSnapshotCodeWhenLegacyRecordHasNoEmployeeId() {
+        AttendanceRecord record = new AttendanceRecord();
+        record.setEmployeeCodeSnapshot("EMP-LEGACY");
+        record.setEmployeeNameSnapshot("Legacy Name");
+        record.setWorkDate(LocalDate.of(2026, 11, 5));
+        record.setAttendanceStatus(AttendanceStatus.PRESENT);
+        when(attendance.findByWorkDateBetween(any(), any())).thenReturn(List.of(record));
+        String result = csv(MonthlyCsvReportService.Type.complete_monthly_report);
+        assertTrue(result.contains("\"EMP-LEGACY\",\"Legacy Name\""));
     }
 
     @Test void escapesQuotedCommasAndLineBreaksAndFormatsKolkataTime() {

@@ -102,18 +102,25 @@ class AuthenticationSecurityIntegrationTest {
 
     @Test
     void monthlyCsvRequiresAdminAndReturnsDownloadHeaders() throws Exception {
-        when(monthlyCsvReportService.generate(MonthlyCsvReportService.Type.attendance, YearMonth.of(2026, 11)))
-                .thenReturn("\uFEFF\"Employee ID\"\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        for (MonthlyCsvReportService.Type type : MonthlyCsvReportService.Type.values())
+            when(monthlyCsvReportService.generate(type, YearMonth.of(2026, 11)))
+                    .thenReturn("\uFEFF\"Employee ID\",\"Employee Name\"\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         mockMvc.perform(get("/api/v1/admin/reports/attendance?month=11&year=2026"))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/admin/reports/attendance?month=11&year=2026")
                         .header("Authorization", bearer(employee)))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/v1/admin/reports/attendance?month=11&year=2026")
-                        .header("Authorization", bearer(admin)))
-                .andExpect(status().isOk())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
-                        .string("Content-Disposition", org.hamcrest.Matchers.containsString("attendance_November_2026.csv")));
+        for (MonthlyCsvReportService.Type type : MonthlyCsvReportService.Type.values()) {
+            mockMvc.perform(get("/api/v1/admin/reports/" + type + "?month=11&year=2026")
+                            .header("Authorization", bearer(admin)))
+                    .andExpect(status().isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                            .string("Content-Disposition", org.hamcrest.Matchers.containsString(type + "_November_2026.csv")))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                            .string("Content-Type", org.hamcrest.Matchers.containsString("text/csv")))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                            .string("\uFEFF\"Employee ID\",\"Employee Name\"\r\n"));
+        }
     }
 
     @Test

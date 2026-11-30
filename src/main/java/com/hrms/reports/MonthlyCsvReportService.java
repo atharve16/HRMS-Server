@@ -45,13 +45,18 @@ public class MonthlyCsvReportService {
 
     public byte[] generate(Type type, YearMonth month) {
         LocalDate from = month.atDay(1), to = month.atEndOfMonth();
-        List<AttendanceRecord> attendanceRows = attendance.findByWorkDateBetween(from, to);
-        List<LeaveRequest> leaveRows = leaves.findOverlappingPeriod(from, to);
-        List<PayrollRecord> payrollRows = payroll.findByPayrollMonthAndPayrollYear(month.getMonthValue(), month.getYear());
-        Map<String, Employee> people = employees.findAll().stream().collect(Collectors.toMap(Employee::getId, e -> e));
-        Map<String, AttendanceMonthlyReportResponse.EmployeeRow> summaries =
+        boolean summary = type == Type.employee_summary || type == Type.complete_monthly_report;
+        List<AttendanceRecord> attendanceRows = type == Type.attendance || summary
+                ? attendance.findByWorkDateBetween(from, to) : List.of();
+        List<LeaveRequest> leaveRows = type == Type.leave || summary
+                ? leaves.findOverlappingPeriod(from, to) : List.of();
+        List<PayrollRecord> payrollRows = type == Type.payroll || summary
+                ? payroll.findByPayrollMonthAndPayrollYear(month.getMonthValue(), month.getYear()) : List.of();
+        Map<String, Employee> people = employees.findAll().stream().filter(e -> e.getId() != null)
+                .collect(Collectors.toMap(Employee::getId, e -> e, (first, ignored) -> first));
+        Map<String, AttendanceMonthlyReportResponse.EmployeeRow> summaries = summary ?
                 attendanceReports.monthly(month.toString(), null, null).employees().stream()
-                        .collect(Collectors.toMap(AttendanceMonthlyReportResponse.EmployeeRow::employeeId, r -> r));
+                        .collect(Collectors.toMap(AttendanceMonthlyReportResponse.EmployeeRow::employeeId, r -> r)) : Map.of();
 
         StringBuilder csv = new StringBuilder("\uFEFF");
         switch (type) {
@@ -67,10 +72,10 @@ public class MonthlyCsvReportService {
     private void attendance(StringBuilder csv, List<AttendanceRecord> records, Map<String, Employee> people) {
         row(csv, "Employee ID", "Employee Name", "Date", "Attendance Status", "Check-in Time", "Check-out Time",
                 "Working Hours", "Late Arrival (Minutes)", "Overtime Hours", "Remarks");
-        records.stream().sorted(Comparator.comparing(AttendanceRecord::getWorkDate)
+        records.stream().sorted(Comparator.comparing(AttendanceRecord::getWorkDate, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(AttendanceRecord::getEmployeeId, Comparator.nullsLast(String::compareTo))).forEach(r -> {
-            Instant first = r.getSessions().stream().map(AttendanceSession::getCheckInAt).filter(Objects::nonNull).min(Instant::compareTo).orElse(null);
-            Instant last = r.getSessions().stream().map(AttendanceSession::getCheckOutAt).filter(Objects::nonNull).max(Instant::compareTo).orElse(null);
+            Instant first = r.getSessions().stream().filter(Objects::nonNull).map(AttendanceSession::getCheckInAt).filter(Objects::nonNull).min(Instant::compareTo).orElse(null);
+            Instant last = r.getSessions().stream().filter(Objects::nonNull).map(AttendanceSession::getCheckOutAt).filter(Objects::nonNull).max(Instant::compareTo).orElse(null);
             row(csv, code(r.getEmployeeId(), r.getEmployeeCodeSnapshot(), people), name(r.getEmployeeId(), r.getEmployeeNameSnapshot(), people),
                     r.getWorkDate(), r.getAttendanceStatus(), localTime(first), localTime(last), hours(r.getTotalWorkedMinutes()),
                     r.getLateByMinutes(), hours(r.getOvertimeMinutes()), r.getRemarks());
@@ -80,7 +85,7 @@ public class MonthlyCsvReportService {
     private void leaves(StringBuilder csv, List<LeaveRequest> records, Map<String, Employee> people, LocalDate from, LocalDate to) {
         row(csv, "Employee ID", "Employee Name", "Leave Type", "Start Date", "End Date", "Leave Days In Month",
                 "Leave Status", "Applied Date", "Reviewed By", "Reviewed At", "Admin Remarks");
-        records.stream().sorted(Comparator.comparing(LeaveRequest::getStartDate)
+        records.stream().sorted(Comparator.comparing(LeaveRequest::getStartDate, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(LeaveRequest::getEmployeeId, Comparator.nullsLast(String::compareTo))).forEach(r ->
                 row(csv, code(r.getEmployeeId(), r.getEmployeeCodeSnapshot(), people), name(r.getEmployeeId(), null, people),
                         r.getLeaveType(), r.getStartDate(), r.getEndDate(), leaveDays(r, from, to), r.getStatus(),
@@ -105,9 +110,9 @@ public class MonthlyCsvReportService {
         else row(csv, "Employee ID", "Employee Name", "Total Working Days", "Present Days", "Absent Days", "Leave Days",
                 "Late Arrivals", "Working Hours", "Overtime Hours");
 
-        Map<String, List<AttendanceRecord>> attendanceByPerson = attendanceRows.stream().collect(Collectors.groupingBy(AttendanceRecord::getEmployeeId));
-        Map<String, List<LeaveRequest>> leavesByPerson = leaveRows.stream().collect(Collectors.groupingBy(LeaveRequest::getEmployeeId));
-        Map<String, PayrollRecord> payrollByPerson = payrollRows.stream().collect(Collectors.toMap(PayrollRecord::getEmployeeId, r -> r, (a, b) -> a));
+        Map<String, List<AttendanceRecord>> attendanceByPerson = attendanceRows.stream().collect(Collectors.groupingBy(r -> employeeKey(r.getEmployeeId(), r.getEmployeeCodeSnapshot())));
+        Map<String, List<LeaveRequest>> leavesByPerson = leaveRows.stream().collect(Collectors.groupingBy(r -> employeeKey(r.getEmployeeId(), r.getEmployeeCodeSnapshot())));
+        Map<String, PayrollRecord> payrollByPerson = payrollRows.stream().collect(Collectors.toMap(r -> employeeKey(r.getEmployeeId(), r.getEmployeeCodeSnapshot()), r -> r, (a, b) -> a));
         Set<String> ids = new TreeSet<>();
         ids.addAll(summaries.keySet()); ids.addAll(attendanceByPerson.keySet()); ids.addAll(leavesByPerson.keySet()); ids.addAll(payrollByPerson.keySet());
         for (String id : ids) {
@@ -145,6 +150,7 @@ public class MonthlyCsvReportService {
 
     private Set<LocalDate> leaveDates(LeaveRequest request, LocalDate from, LocalDate to) {
         if (request.getLeaveDates() != null && !request.getLeaveDates().isEmpty()) return request.getLeaveDates().stream()
+                .filter(Objects::nonNull)
                 .filter(d -> !d.isBefore(from) && !d.isAfter(to)).collect(Collectors.toSet());
         if (request.getStartDate() == null || request.getEndDate() == null) return Set.of();
         LocalDate first = request.getStartDate().isBefore(from) ? from : request.getStartDate();
@@ -167,7 +173,8 @@ public class MonthlyCsvReportService {
     }
 
     private BigDecimal sumEarnings(PayrollRecord record, boolean bonuses) {
-        return (record.getEarnings() == null ? List.<PayrollAdjustment>of() : record.getEarnings()).stream().filter(a -> a.getAmount() != null)
+        return (record.getEarnings() == null ? List.<PayrollAdjustment>of() : record.getEarnings()).stream()
+                .filter(Objects::nonNull).filter(a -> a.getAmount() != null)
                 .filter(a -> (a.getType() == PayrollAdjustmentType.BONUS) == bonuses)
                 .map(PayrollAdjustment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
@@ -175,6 +182,9 @@ public class MonthlyCsvReportService {
     private String code(String id, String snapshot, Map<String, Employee> people) {
         Employee e = people.get(id);
         return snapshot != null && !snapshot.isBlank() ? snapshot : e != null && e.getEmployeeCode() != null ? e.getEmployeeCode() : id;
+    }
+    private String employeeKey(String id, String snapshotCode) {
+        return id != null && !id.isBlank() ? id : snapshotCode != null ? snapshotCode : "";
     }
     private String name(String id, String snapshot, Map<String, Employee> people) {
         Employee e = people.get(id);

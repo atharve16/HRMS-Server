@@ -254,6 +254,7 @@ public class AttendanceReportService {
                     : scheduledEnd(date, assignedShift);
 
             boolean openSession = record.getSessions() != null && record.getSessions().stream()
+                    .filter(Objects::nonNull)
                     .anyMatch(session -> session.getStatus() == SessionStatus.OPEN);
             boolean shiftNotFinished = date.isAfter(today)
                     || (scheduledEnd != null && now.isBefore(scheduledEnd));
@@ -265,6 +266,7 @@ public class AttendanceReportService {
                     || record.getTotalWorkedMinutes() * 2 < scheduledMinutes;
 
             boolean hasIncompleteCheckout = (record.getSessions() != null && record.getSessions().stream()
+                    .filter(Objects::nonNull)
                     .anyMatch(session -> session.getStatus() == SessionStatus.INCOMPLETE_CHECKOUT))
                     || record.getAttendanceStatus() == com.hrms.attendance.model.AttendanceStatus.HALF_DAY;
 

@@ -157,6 +157,7 @@ class AttendanceReportServiceTest {
         incRecord.setOvertimeMinutes(0);
         com.hrms.attendance.model.AttendanceSession s = new com.hrms.attendance.model.AttendanceSession();
         s.setStatus(com.hrms.attendance.model.SessionStatus.INCOMPLETE_CHECKOUT);
+        incRecord.getSessions().add(null);
         incRecord.getSessions().add(s);
 
         when(attendance.findByWorkDateBetween(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
